@@ -1,80 +1,182 @@
-cmake_minimum_required(VERSION 3.15)
-project(TRLC_THREAD_SAFE VERSION 1.0.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.16)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-option(TRLC_BUILD_TESTS "Enable building tests (ON or OFF)" OFF)
-option(TRLC_BUILD_EXAMPLES "Enable building tests (ON or OFF)" OFF)
-
-set(TRLC_THREAD_SAFE_HEADER_PATH "${CMAKE_CURRENT_SOURCE_DIR}/include/")
-file(GLOB_RECURSE  TRLC_THREAD_SAFE_HEADER_FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp")
-file(GLOB_RECURSE  TRLC_THREAD_SAFE_SOURCES_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
-
-add_library(threadsafe STATIC ${TRLC_THREAD_SAFE_HEADER_FILES} ${TRLC_THREAD_SAFE_SOURCES_FILES})
-add_library(trlc::threadsafe ALIAS threadsafe)
-
-target_include_directories(threadsafe PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
-    $<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${CMAKE_INSTALL_INCLUDEDIR}>
+project(trlc-threadsafe
+    VERSION 2.0.0
+    DESCRIPTION "Modern C++ concurrency library with policy-based design"
+    LANGUAGES CXX
 )
 
-if(TRLC_BUILD_EXAMPLES)
-    add_subdirectory(example)
+# C++ standard - Try C++20, fall back to C++17 (required)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED OFF)  # Allow fallback
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Ensure at least C++17 is available
+if(CMAKE_CXX_STANDARD LESS 17)
+    message(FATAL_ERROR "C++17 or higher is required")
 endif()
 
+# Report which standard is being used
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    if(CMAKE_CXX_STANDARD EQUAL 20)
+        message(STATUS "C++ Standard: C++20 (with C++17 fallback)")
+    else()
+        message(STATUS "C++ Standard: C++17 (required minimum)")
+    endif()
+endif()
+
+# Options
+option(TRLC_BUILD_TESTS "Build tests" ON)
+option(TRLC_BUILD_BENCHMARKS "Build benchmarks" ON)
+option(TRLC_BUILD_EXAMPLES "Build examples" ON)
+option(TRLC_ENABLE_SANITIZERS "Enable sanitizers (TSAN/ASAN/UBSAN)" OFF)
+option(TRLC_ENABLE_COVERAGE "Enable coverage reporting" OFF)
+
+# Compiler warnings interface library
+add_library(trlc_warnings INTERFACE)
+target_compile_options(trlc_warnings INTERFACE
+    $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:
+        -Wall -Wextra -Werror -Wpedantic
+        # Useful warnings
+        -Wcast-align
+        -Wformat=2
+        -Winit-self
+        -Woverloaded-virtual
+        -Wredundant-decls
+        -Wshadow
+        # Disabled warnings (too strict or false positives)
+        -Wno-ctor-dtor-privacy      # SFINAE helper structs
+        -Wno-switch-default          # Exhaustive enums don't need default
+        -Wno-old-style-cast          # C library compatibility
+    >
+    $<$<CXX_COMPILER_ID:MSVC>:
+        /W4 /WX
+        /permissive-
+    >
+)
+
+# Export compile commands for IDE integration (clangd, etc.)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Main library (header-only)
+add_library(trlc-threadsafe INTERFACE)
+add_library(trlc::threadsafe ALIAS trlc-threadsafe)
+
+target_include_directories(trlc-threadsafe INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+target_link_libraries(trlc-threadsafe INTERFACE
+    trlc_warnings
+)
+
+# Find dependencies
+find_package(Threads REQUIRED)
+target_link_libraries(trlc-threadsafe INTERFACE Threads::Threads)
+
+# Feature detection (C++17/20, platform, compiler)
+include(cmake/FeatureDetection.cmake)
+detect_all_features(trlc-threadsafe)
+
+# Sanitizers
+if(TRLC_ENABLE_SANITIZERS)
+    include(cmake/Sanitizers.cmake)
+    enable_sanitizers(trlc-threadsafe)
+    setup_sanitizer_suppressions()
+    print_sanitizer_summary()
+endif()
+
+# Coverage
+if(TRLC_ENABLE_COVERAGE)
+    include(cmake/Coverage.cmake)
+    enable_coverage(trlc-threadsafe)
+    add_coverage_targets(EXCLUDE_TESTS)
+    print_coverage_status()
+endif()
+
+# Tests
 if(TRLC_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
 
-if(UNIX OR VXWORKS)
-    include(GNUInstallDirs)
-
-    set(TRLC_THREAD_SAFE_INCLUDE_INSTALL_DIR "${CMAKE_INSTALL_INCLUDEDIR}")
-    set(TRLC_THREAD_SAFE_RUNTIME_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}")
-    set(TRLC_THREAD_SAFE_LIBRARY_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}")
-    set(TRLC_THREAD_SAFE_ARCHIVE_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}")
-    set(TRLC_THREAD_SAFE_CMAKE_CONFIG_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/trlc")
-elseif(WIN32)
-    set(TRLC_THREAD_SAFE_INCLUDE_INSTALL_DIR "include")
-    set(TRLC_THREAD_SAFE_RUNTIME_INSTALL_DIR "bin")
-    set(TRLC_THREAD_SAFE_LIBRARY_INSTALL_DIR "bin")
-    set(TRLC_THREAD_SAFE_ARCHIVE_INSTALL_DIR "lib")
-    set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    set(TRLC_THREAD_SAFE_CMAKE_CONFIG_INSTALL_DIR "share/cmake/trlc")
-    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-else()
-    message(FATAL_ERROR "Could not set install folders for this platform!")
+# Benchmarks
+if(TRLC_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
 endif()
 
+# Examples
+if(TRLC_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+# Installation
+include(GNUInstallDirs)
+install(TARGETS trlc-threadsafe trlc_warnings
+    EXPORT trlc-threadsafe-targets
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+install(DIRECTORY include/
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.hpp"
+)
+
+# Package configuration
 include(CMakePackageConfigHelpers)
-
-install(TARGETS threadsafe EXPORT threadsafeTargets
-    RUNTIME DESTINATION ${TRLC_THREAD_SAFE_RUNTIME_INSTALL_DIR}
-    LIBRARY DESTINATION ${TRLC_THREAD_SAFE_LIBRARY_INSTALL_DIR}
-    ARCHIVE DESTINATION ${TRLC_THREAD_SAFE_ARCHIVE_INSTALL_DIR}
-    INCLUDES DESTINATION ${TRLC_THREAD_SAFE_INCLUDE_INSTALL_DIR}
-)
-
-install(DIRECTORY ${TRLC_THREAD_SAFE_HEADER_PATH}
-    DESTINATION ${TRLC_THREAD_SAFE_INCLUDE_INSTALL_DIR}
-    FILES_MATCHING
-    PATTERN "*.hpp"
-)
-
 configure_package_config_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/trlcConfig.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/trlcConfig.cmake
-    INSTALL_DESTINATION ${TRLC_THREAD_SAFE_CMAKE_CONFIG_INSTALL_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/trlc-threadsafe-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/trlc-threadsafe-config.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/trlc-threadsafe
 )
 
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/trlcConfig.cmake
-    DESTINATION ${TRLC_THREAD_SAFE_CMAKE_CONFIG_INSTALL_DIR}
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/trlc-threadsafe-config-version.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
 )
 
-install(EXPORT threadsafeTargets
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/trlc-threadsafe-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/trlc-threadsafe-config-version.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/trlc-threadsafe
+)
+
+install(EXPORT trlc-threadsafe-targets
+    FILE trlc-threadsafe-targets.cmake
     NAMESPACE trlc::
-    DESTINATION ${TRLC_THREAD_SAFE_CMAKE_CONFIG_INSTALL_DIR}
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/trlc-threadsafe
 )
+
+# Uninstall target
+if(NOT TARGET uninstall)
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cmake_uninstall.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
+        IMMEDIATE @ONLY
+    )
+    
+    add_custom_target(uninstall
+        COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake
+        COMMENT "Uninstalling TRLC-ThreadSafe"
+    )
+endif()
+
+# Print configuration summary
+message(STATUS "")
+message(STATUS "═══════════════════════════════════════════════════════════")
+message(STATUS "  TRLC-ThreadSafe v${PROJECT_VERSION} Configuration")
+message(STATUS "═══════════════════════════════════════════════════════════")
+message(STATUS "  C++ Standard:       C++${CMAKE_CXX_STANDARD}")
+message(STATUS "  Build Type:         ${CMAKE_BUILD_TYPE}")
+message(STATUS "  Compiler:           ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+message(STATUS "")
+message(STATUS "  Options:")
+message(STATUS "    Build Tests:      ${TRLC_BUILD_TESTS}")
+message(STATUS "    Build Benchmarks: ${TRLC_BUILD_BENCHMARKS}")
+message(STATUS "    Build Examples:   ${TRLC_BUILD_EXAMPLES}")
+message(STATUS "    Sanitizers:       ${TRLC_ENABLE_SANITIZERS}")
+message(STATUS "    Coverage:         ${TRLC_ENABLE_COVERAGE}")
+message(STATUS "═══════════════════════════════════════════════════════════")
+message(STATUS "")

@@ -1,394 +1,523 @@
-# TRLC ThreadSafe
+# TRLC-ThreadSafe
 
-![GCC](https://github.com/tranglecong/trlc_threadsafe/actions/workflows/GCC.yml/badge.svg)
-![Clang](https://github.com/tranglecong/trlc_threadsafe/actions/workflows/Clang.yml/badge.svg)
-![MSVC](https://github.com/tranglecong/trlc_threadsafe/actions/workflows/MSVC.yml/badge.svg)
+[![CI](https://github.com/tranglc/trlc-threadsafe/actions/workflows/ci.yml/badge.svg)](https://github.com/tranglc/trlc-threadsafe/actions/workflows/ci.yml)
 
-The **TRLC ThreadSafe** is a C++ library that provides utilities for managing thread-safe operations. This library is designed to simplify concurrent programming by offering easy-to-use and robust thread-safe abstractions.
+Modern C++ concurrency library using **policy-based design** for composable, high-performance multithreading primitives.
 
 ## Features
 
-- **Queue**: A thread-safe queue with the ability to control pop and push operations, along with policies for discarding elements (oldest, newest, or no discard).
-- **Variable**: A thread-safe variable manager, ensuring safe reads and writes across multiple threads.
-- **Thread**: A thread manager that supports once mode and loop mode, can check results using callbacks and includes some other features.
-- **Wait**: A mechanism to safely handle thread waiting and signaling.
+- **Header-Only**: Zero build dependencies, just include and use
+- **Policy-Based Design**: Compose components with compile-time policies
+- **Type-Safe**: Leverage C++17 templates for compile-time safety
+- **High Performance**: Lock-free algorithms, cache-aligned data structures
+- **Cross-Platform**: Linux, macOS, Windows support
 
-## Example Code
+## Library Components
 
-### Queue
+### Containers
+- `BoundedQueue<T, N>` - Fixed-size MPMC queue with backpressure
+- `UnboundedQueue<T>` - Dynamic MPMC queue
+- `Channel<T>` - Go-style message passing (buffered/unbuffered)
+- `ConcurrentMap<K, V>` - Sharded hash map for concurrent access
 
-```c++
-#include <chrono>
-#include <cstdlib>
-#include <iostream>
-#include <ostream>
-#include <thread>
-#include <trlc/threadsafe/queue.hpp>
+### Synchronization
+- `Guarded<T>` - Mutex-protected data with scoped locking
+- `RwGuarded<T>` - Reader-writer lock wrapper
+- `Event` - Manual/auto-reset signaling primitive
+- `Notification` - One-shot signaling
+- `WaitGroup` - Go-style synchronization
 
-int main()
-{
-    using Queue = trlc::threadsafe::Queue<int>;
-    // Queue settings: size = 3, discard oldest elements when full, full control over push/pop
-    Queue::Settings settings;
-    settings.size = 3;
-    settings.discard = Queue::Discard::DISCARD_OLDEST;
-    settings.control = Queue::Control::FULL_CONTROL;
+### Lock-Free
+- `SPSCQueue<T, N>` - Wait-free single-producer, single-consumer queue
+- `MPSCQueue<T>` - Lock-free multi-producer, single-consumer queue
+- `WorkStealingDeque<T>` - Chase-Lev work-stealing deque
 
-    // Create the thread-safe queue with the given settings
-    Queue queue(settings);
-    // Set a callback to be called when an element is discarded
-    queue.setDiscardedCallback(
-        [](const int& discardedElem)
-        { std::cout << "Discarded element: " << discardedElem << std::endl; });
+### Execution
+- `ThreadPool` - Work-stealing thread pool with task submission
+- `Pipeline<In, Out>` - Staged data processing with backpressure
+- `EventBus<Events...>` - Type-safe publish-subscribe with policies
+- `ActorSystem` - Message-based concurrency
 
-    std::atomic<bool> running{true};
-    std::thread consumerThread{
-        [&]() -> void
-        {
-            std::cout << "[Consumer]: Waiting queue to open for pop." << std::endl;
-            if (!queue.waitPopOpen())
-            {
-                std::cerr << "[Consumer]: Failed to wait pop open!" << std::endl;
-                return;
-            }
-            std::cout << "[Consumer]: The queue has opened for pop." << std::endl;
-            while (running)
-            {
-                int elem{};
-                if (!queue.pop(elem))
-                {
-                    continue;
-                }
-                std::cout << "[Consumer]: " << elem << std::endl;
-            };
-        }};
-    // Push elements into the queue
-    std::this_thread::sleep_for(std::chrono::milliseconds{100});
-    std::cout << "Pushing elements into the queue..." << std::endl;
-    queue.openPush();
-    queue.push(1);
-    queue.push(2);
-    queue.push(3); // Queue is now full
-    // Try to push another element, this should discard the oldest (1)
-    queue.push(4); // Oldest element (1) will be discarded
-    queue.openPop();
-    queue.closePush();
-    queue.push(5); // Will not push due to push closed
-    std::this_thread::sleep_for(std::chrono::milliseconds{100});
+### Foundation
+- `Result<T, E>` - Rust-style error handling with monadic operations
+- `Option<T>` - Maybe/Optional with monadic operations
+- `Status` - gRPC-style status codes
 
-    // Push more elements
-    queue.openPush();
-    queue.push(6);
-    queue.push(7);
-    queue.push(8);
-    queue.openPop();
-    std::this_thread::sleep_for(std::chrono::milliseconds{100});
-    running = false;
-    queue.closePush();
-    queue.closePop();
-    consumerThread.join();
+## Examples
 
-    return EXIT_SUCCESS;
+> **💡 Complete working examples in `examples/showcase/`:**
+> - `result_railway.cpp` - Railway-oriented programming with monadic operations
+> - `eventbus_policies.cpp` - Type-erased execution policies (inline/threadpool)
+> - `channel_select.cpp` - Go-style CSP with select multiplexing
+> - `queue_overflow.cpp` - 5 overflow policies demonstration
+> - `pipeline_backpressure.cpp` - Multi-stage processing with backpressure
+> - `threadpool_work_stealing.cpp` - Work-stealing load balancing
+>
+> See `examples/` directory for 40+ complete examples covering all components.
+
+### 1. Result - Railway-Oriented Programming
+
+```cpp
+#include <trlc/threadsafe/core/error/result.hpp>
+
+enum class Error { ParseError, ValidationError, NetworkError };
+
+// Chain operations - errors automatically short-circuit
+auto processRequest(const std::string& json) {
+    return parseJSON(json)                    // Result<Data, Error>
+        .andThen(validateSchema)              // Only runs if parse succeeded
+        .andThen(enrichWithUserData)          // Only runs if validation passed
+        .map([](Data d) { return d.value * 2; })  // Transform success
+        .orElse([](Error e) {                 // Fallback on any error
+            log("Failed: {}", e);
+            return loadCachedData();
+        });
+}
+
+// Pattern matching for exhaustive handling
+auto result = processRequest(request_body);
+result.match(
+    [](int value) { sendResponse(200, value); },
+    [](Error e) { sendResponse(500, errorMsg(e)); }
+);
+
+// Monadic operations: map, andThen, orElse, filter
+auto age = getUser(id)
+    .map([](User u) { return u.age; })
+    .filter([](int age) { return age >= 18; })
+    .valueOr(0);
+```
+
+---
+
+### 2. EventBus - Pub-Sub with Execution Policies
+
+```cpp
+#include <trlc/threadsafe/patterns/event_bus.hpp>
+#include <trlc/threadsafe/exec/thread_pool.hpp>
+
+struct SensorData { int id; double temp; };
+struct Alert { std::string msg; };
+
+// Inline: <1μs, runs on publisher thread
+auto ui_bus = makeInlineEventBus<SensorData, Alert>();
+
+// ThreadPool: ~100μs, async execution
+auto pool = std::make_shared<exec::ThreadPool>(4);
+auto io_bus = makeThreadPoolEventBus<SensorData, Alert>(pool);
+
+// Subscribe - multiple handlers, decoupled
+auto h1 = ui_bus->subscribe<SensorData>([](const SensorData& d) {
+    dashboard.update(d);  // Fast UI update
+});
+
+auto h2 = io_bus->subscribe<SensorData>([](const SensorData& d) {
+    database.save(d);     // Heavy I/O - don't block!
+    if (d.temp > 80) {
+        sendAlert({"Overheat: " + std::to_string(d.temp)});
+    }
+});
+
+auto h3 = io_bus->subscribe<Alert>([](const Alert& a) {
+    smtp.send(a.msg);     // Network call - async
+});
+
+// Publish - fire and forget
+ui_bus->publish(SensorData{1, 75.5});   // Runs immediately
+io_bus->publish(SensorData{2, 85.2});   // Queued, returns instantly
+
+// RAII: auto-unsubscribe when handles destroyed
+pool->shutdown();
+```
+
+---
+
+### 3. Channel - Go-Style CSP
+
+```cpp
+#include <trlc/threadsafe/containers/channel.hpp>
+
+// Unbuffered: Rendezvous (both sides must be ready)
+Channel<Request, Unbuffered> rpc;
+std::thread server([&] {
+    auto req = rpc.recv();        // Blocks until client sends
+    auto res = process(req.value());
+    response_ch.send(res);        // Client is waiting
+});
+rpc.send(Request{"data"});        // Synchronization point
+
+// Buffered: Producer-consumer with automatic backpressure
+Channel<Image, Bounded<8>> images;
+std::thread producer([&] {
+    for (auto& img : camera.stream()) {
+        images.send(img);         // Blocks if buffer full
+    }
+    images.close();               // Signal completion
+});
+
+std::thread consumer([&] {
+    while (auto img = images.recv(); img.isOk()) {
+        processImage(img.value());
+    }
+});
+
+// Select pattern: Multiplexing multiple channels
+Channel<int, Bounded<4>> ch1, ch2, ch3;
+while (running) {
+    auto r1 = ch1.tryRecv();
+    auto r2 = ch2.tryRecv();
+    auto r3 = ch3.tryRecv();
+    
+    if (r1.isOk()) handleSource1(r1.value());
+    if (r2.isOk()) handleSource2(r2.value());
+    if (r3.isOk()) handleSource3(r3.value());
+}
+
+// Timeout operations
+auto result = ch1.recvFor(100ms);
+if (result.isErr() && result.error() == ChannelStatus::timeout) {
+    handleTimeout();
 }
 ```
 
-### Thread
+---
 
-```c++
-#include <chrono>
-#include <iostream>
-#include <string>
-#include <thread>
-#include <trlc/threadsafe/thread.hpp>
+### 4. BoundedQueue - 5 Overflow Policies
 
-void print(const std::string msg)
-{
-    std::cout << msg << std::endl;
+```cpp
+#include <trlc/threadsafe/containers/bounded_queue.hpp>
+
+// Block: Waits when full (critical data - orders, payments)
+BoundedQueue<Order, 128> orders;
+orders.push(order);  // Blocks if full
+
+// Fail: Returns error (need to know capacity reached)
+BoundedQueue<Request, 128, OverflowPolicy::Fail> requests;
+if (auto res = requests.tryPush(req); res.isErr()) {
+    metrics.queueFull++;
+    return Error::ServiceOverloaded;
 }
 
-int addTask(int a, int b)
-{
-    return a + b;
+// DropOldest: Keep latest (sensor data, stock prices)
+BoundedQueue<Temperature, 64, OverflowPolicy::DropOldest> sensors;
+sensors.tryPush(temp);  // Always succeeds, drops old data
+
+// DropNewest: Keep history (audit logs, telemetry)
+BoundedQueue<AuditLog, 256, OverflowPolicy::DropNewest> logs;
+logs.tryPush(log);  // Keeps old logs if full
+
+// Overwrite: Ring buffer (video frames, audio samples)
+BoundedQueue<Frame, 32, OverflowPolicy::Overwrite> frames;
+frames.tryPush(frame);  // Overwrites oldest position
+
+// Consumer (same for all policies)
+while (auto item = orders.tryPop(); item.isOk()) {
+    process(item.value());
 }
 
-std::string countTask(int start)
-{
-    static int count{start};
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    return std::string{"count = "} + std::string{std::to_string(count++)};
-};
+// MPMC safe: Multiple producers and consumers
+std::thread t1([&] { orders.push(Order{1}); });
+std::thread t2([&] { orders.push(Order{2}); });
+std::thread c1([&] { orders.tryPop(); });
+std::thread c2([&] { orders.tryPop(); });
+```
 
-// Helper function to simulate work by sleeping
-void simulateWork(int duration_ms)
-{
-    std::this_thread::sleep_for(std::chrono::milliseconds(duration_ms));
+---
+
+### 5. Pipeline - Multi-Stage Processing
+
+```cpp
+#include <trlc/threadsafe/patterns/pipeline.hpp>
+
+// Image processing: Decode → Filter → Encode
+Pipeline<ImageData, CompressedImage> pipeline;
+
+// Stage 1: Decode (2 workers)
+Pipeline<ImageData, CompressedImage>::StageConfig cfg1;
+cfg1.workers = 2;
+cfg1.buffer_size = 16;
+pipeline.addStage<ImageData, RawImage>(
+    [](const ImageData& img) { return decode(img); },
+    cfg1
+);
+
+// Stage 2: Apply filters (4 workers - GPU bound)
+Pipeline<ImageData, CompressedImage>::StageConfig cfg2;
+cfg2.workers = 4;
+cfg2.buffer_size = 32;
+pipeline.addStage<RawImage, FilteredImage>(
+    [](const RawImage& raw) { return applyFilters(raw); },
+    cfg2
+);
+
+// Stage 3: Compress (2 workers)
+Pipeline<ImageData, CompressedImage>::StageConfig cfg3;
+cfg3.workers = 2;
+cfg3.buffer_size = 16;
+pipeline.addStage<FilteredImage, CompressedImage>(
+    [](const FilteredImage& f) { return compress(f); },
+    cfg3
+);
+
+pipeline.start();
+
+// Producer: Feed data (automatic backpressure)
+for (auto& img : camera.capture()) {
+    pipeline.submit(img);  // Blocks if stage 1 buffer full
 }
 
-int main()
-{
-    using Thread = trlc::threadsafe::Thread;
+// Consumer: Get results
+while (auto result = pipeline.receive(); result.isOk()) {
+    network.send(result.value());
+}
 
-    // Example 1: Run the task once
-    std::cout << "Example 1: Run the task once" << std::endl;
+pipeline.stop();
+```
 
-    Thread thread_once{"thread once"};
-    thread_once.setStartCallback([]() -> void
-                                 { std::cout << "Thread started..." << std::endl; });
-    thread_once.setResultCallback([](const Thread::ResultType& result) -> void
-                                  { std::cout << "Result callback called! " << std::endl; });
-    thread_once.setExitCallback([]() -> void
-                                { std::cout << "Thread finished." << std::endl; });
-    // Invoke task for thread
-    thread_once.invoke(print, "Hello World");
-    thread_once.run(Thread::RunMode::ONCE);
-    // Wait for the thread to finish
-    thread_once.stop();
+---
 
-    // Invoke task for thread
-    thread_once.invoke(print, "From Thread<>");
-    thread_once.run(Thread::RunMode::ONCE);
-    // Wait for the thread to finish
-    thread_once.stop();
+### 6. ThreadPool - Work Stealing
 
-    std::cout << "\n";
+```cpp
+#include <trlc/threadsafe/exec/thread_pool.hpp>
 
-    // Example 2: Run a task in a loop until stopped
-    std::cout << "Example 2: Run the task in a loop" << std::endl;
+ThreadPool pool(std::thread::hardware_concurrency());
 
-    Thread looping_thread{"looping thread"};
-    looping_thread.setStartCallback([]() -> void
-                                    { std::cout << "Looping thread started..." << std::endl; });
-    looping_thread.setResultCallback([](const Thread::ResultType& result) -> void
-                                     { std::cout << "Loop result: " << std::any_cast<std::string>(result) << std::endl; });
-    looping_thread.setExitCallback([]() -> void
-                                   { std::cout << "Looping thread finished." << std::endl; });
+// Submit 10,000 tasks
+std::atomic<int> completed{0};
+std::vector<std::future<Result>> futures;
 
-    looping_thread.invoke(countTask, 10);
-    looping_thread.run(Thread::RunMode::LOOP);
+for (int i = 0; i < 10000; ++i) {
+    futures.push_back(pool.submit([&completed, i]() {
+        auto result = processFile(files[i]);  // Varying duration
+        completed.fetch_add(1);
+        return result;
+    }));
+}
 
-    // Simulate some work in the main thread while the loop runs
-    simulateWork(1050);
-    looping_thread.stop();
+// Work stealing: Fast threads steal from busy threads
+// No manual load balancing needed!
 
-    std::cout << "\n";
+pool.waitIdle();
+std::cout << "Completed: " << completed.load() << std::endl;
 
-    // Example 3: Running a predicate-controlled loop
-    std::cout << "Example 3: Loop with a predicate (runs 5 times)" << std::endl;
+// Check results
+for (auto& f : futures) {
+    if (auto res = f.get(); res.isErr()) {
+        handleError(res.error());
+    }
+}
 
-    int iteration_count = 0;
-    Thread pred_thread{"PredicateThread"};
-    // Set result callback to print results and increment the count
-    pred_thread.setResultCallback([&iteration_count](const Thread::ResultType& result) -> void
-                                  {
-        std::cout << "Predicate loop result: " << std::any_cast<std::string>(result) << std::endl;
-        iteration_count++; });
+pool.shutdown();
 
-    pred_thread.invoke(countTask, 10);
-    // Set predicate
-    pred_thread.setPredicate([&iteration_count]() -> bool
-                             {
-            return iteration_count < 5;  /*Stop after 5 iterations*/ });
-
-    pred_thread.run(Thread::RunMode::LOOP);
-    // Simulate some work in the main thread while the loop runs
-    simulateWork(1000);
-
-    std::cout << "Predicate-controlled loop completed." << std::endl;
-
-    return EXIT_SUCCESS;
+// Fire-and-forget style
+for (int i = 0; i < 1000; ++i) {
+    pool.submit([i]() {
+        processTask(i);  // <100ns submission latency
+    });
 }
 ```
 
-### Variable
+---
 
-```c++
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
-#include <iostream>
-#include <ostream>
-#include <string>
-#include <thread>
-#include <trlc/threadsafe/variable.hpp>
+### 7. Option & Result - Monadic Operations
 
-// Helper function to simulate work by sleeping
-void simulateWork(int duration_ms)
-{
-    std::this_thread::sleep_for(std::chrono::milliseconds(duration_ms));
+```cpp
+#include <trlc/threadsafe/core/error/option.hpp>
+#include <trlc/threadsafe/core/error/result.hpp>
+
+// Option: Nullable values with monadic operations
+Option<User> findUser(int id);
+
+auto name = findUser(123)
+    .map([](const User& u) { return u.name; })
+    .filter([](auto& n) { return !n.empty(); })
+    .valueOr("Guest");
+
+if (auto user = findUser(123); user.isSome()) {
+    process(user.value());
 }
 
-int main()
-{
-    using Variable = trlc::threadsafe::Variable<std::string>;
+// Result: Error handling with context
+enum class Error { NotFound, ParseError, ValidationError };
 
-    Variable var{"Initial"};
-    std::atomic<bool> running{true};
-
-    // Reading and print out value
-    std::thread readingThread{[&]() -> void
-                              {
-                                  static std::string previous_value{};
-                                  while (running)
-                                  {
-                                      if (var != previous_value)
-                                      {
-                                          previous_value = var;
-                                          std::cout << "Current value: " << var.get() << std::endl;
-                                      }
-                                      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                                  };
-                              }};
-    // Change value by assignment operator
-    simulateWork(10);
-    var = "0";
-    simulateWork(10);
-    // Use invoke to call member function
-    var.invoke([](Variable::Type& s)
-               { s.append("1"); });
-
-    std::cout << "Current size: " << var.invoke([](const Variable::Type& s)
-                                                { return s.size(); })
-              << std::endl;
-
-    simulateWork(10);
-    // Use comparison operator
-    var = "Example";
-    std::cout << (var == "Example") << std::endl;
-    std::cout << (var != "Example") << std::endl;
-    std::cout << (var >= "Example") << std::endl;
-    std::cout << (var <= "Example") << std::endl;
-    std::cout << (var > "Example") << std::endl;
-    std::cout << (var < "Example") << std::endl;
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    running = false;
-    readingThread.join();
-
-    return EXIT_SUCCESS;
+Result<Config, Error> loadConfig() {
+    return readFile("config.json")
+        .andThen(parseJSON)
+        .andThen(validateConfig)
+        .orElse([](Error e) {
+            log("Config error: {}", e);
+            return loadDefaults();
+        });
 }
+
+loadConfig().match(
+    [](const Config& c) { app.init(c); },
+    [](Error e) { app.initMinimal(); }
+);
+
+// Compose multiple operations
+auto result = getUser(id)
+    .andThen(checkPermissions)
+    .andThen(loadProfile)
+    .map([](Profile p) { return p.settings; })
+    .orElse([](Error e) { return defaultSettings(); });
 ```
 
-### Wait
+---
 
-```c++
-#include <atomic>
-#include <chrono>
-#include <iostream>
-#include <thread>
-#include <trlc/threadsafe/wait.hpp>
+### 8. Guarded - RAII Mutex
 
-int main()
+```cpp
+#include <trlc/threadsafe/sync/guarded.hpp>
+
+struct Account { double balance; };
+Guarded<Account> account{Account{1000.0}};
+
+// Scoped lock with lambda
+account.with([](Account& acc) {
+    acc.balance -= 100.0;
+});  // Auto-unlock
+
+// Manual lock guard
 {
-    using Wait = trlc::threadsafe::Wait;
-    Wait wait;
-    // Thread 1: Will Timeout
-    std::thread t1([&]()
-                   {
-        std::cout << "[Thread 1]: Waiting for signal..." << std::endl;
-        if (Wait::Status::TIMEOUT == wait.waitFor(std::chrono::milliseconds{100}))
-        {
-            std::cout << "[Thread 1]: Timeout!" << std::endl;
-        }
-        std::cout << "[Thread 1]: Leave!" << std::endl; });
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    // Thread 2: Wait Predicate
-    std::atomic<bool> pred_flag{false};
-    auto pred = [&pred_flag]() -> bool
-    { return pred_flag; };
-    std::thread t2([&]()
-                   {
-    std::cout << "[Thread 2]: Waiting for predicate..." << std::endl;
-    if (Wait::Status::SUCCESS == wait.wait(pred))
-    {
-        std::cout << "[Thread 2]: Predicate!" << std::endl;
-    } 
-    std::cout << "[Thread 2]: Leave!" << std::endl; });
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    // Thread 3: Will Timeout
-    std::thread t3([&]()
-                   {
-    std::cout << "[Thread 3]: Waiting for predicate..." << std::endl;
-    if (Wait::Status::TIMEOUT == wait.waitFor(std::chrono::milliseconds{200}, []()->bool{return false;}))
-    {
-        std::cout << "[Thread 3]: Timeout!" << std::endl;
-    } 
-    std::cout << "[Thread 3]: Leave!" << std::endl; });
+    auto guard = account.lock();
+    guard->balance += 50.0;
+}  // Auto-unlock
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    pred_flag = true;
-    wait.notify();
-    t1.join();
-    t2.join();
-    t3.join();
-
-    return EXIT_SUCCESS;
+// Try-lock (non-blocking) - returns Option<Guard>
+auto maybe_guard = account.tryLock();
+if (maybe_guard.isSome()) {
+    maybe_guard.value()->balance += 10.0;
+} else {
+    metrics.lockContentions++;
 }
+
+// Timeout lock
+auto guard = account.tryLockFor(100ms);
+guard.map([](auto& g) {
+    g->balance -= 25.0;
+    return true;
+}).valueOr([]() {
+    log("Lock timeout");
+    return false;
+});
+
+// Multi-threaded access
+std::thread t1([&] { account.with([](auto& a) { a.balance += 100; }); });
+std::thread t2([&] { account.with([](auto& a) { a.balance -= 50; }); });
 ```
 
-## Installation
+---
+
+### 9. ConcurrentMap - Sharded HashMap
+
+```cpp
+#include <trlc/threadsafe/containers/concurrent_map.hpp>
+
+ConcurrentMap<SessionId, UserSession> sessions;  // 16 shards
+
+// Insert (returns Option<V> - old value if key existed)
+auto old = sessions.insert("sess_123", UserSession{...});
+if (old.isSome()) {
+    log("Replaced session: {}", old.value().user_id);
+}
+
+// Get (returns Option<V>)
+auto session = sessions.get("sess_123");
+if (session.isSome()) {
+    process(session.value());
+} else {
+    createNewSession();
+}
+
+// Update with lambda (atomic)
+sessions.update("sess_123", [](UserSession& s) {
+    s.last_activity = now();
+    s.request_count++;
+});  // Only this shard locked
+
+// Remove (returns Option<V>)
+auto removed = sessions.remove("sess_123");
+removed.map([](const UserSession& s) {
+    cleanup(s);
+});
+
+// Lock-free size
+std::cout << "Active: " << sessions.size() << std::endl;
+
+// Concurrent access from multiple threads
+std::thread t1([&] { sessions.insert("s1", UserSession{}); });
+std::thread t2([&] { sessions.insert("s2", UserSession{}); });
+std::thread t3([&] { sessions.get("s1"); });
+std::thread t4([&] { sessions.update("s2", [](auto& s) { s.hits++; }); });
+```
+---
+
+## Quick Start
 
 ### Prerequisites
 
-To use this library, you need:
+- C++17 compatible compiler (GCC 9+, Clang 11+, MSVC 2019+)
+- CMake 3.15+
+- GoogleTest (automatically downloaded)
 
-- **CMake** 3.15 or higher
-- **GCC**, **Clang** or **MSVC** compiler with C++17 support
-- **GoogleTest** (automatically fetched by CMake for testing)
+### Building from Source
 
-### Integration
-
-#### Subdirectory
-
-This library can be used as CMake subdirectory.
-
-1. Fetch it, e.g. using [git submodules]:
-
-```console
-git submodule add https://github.com/tranglecong/trlc_threadsafe
-git submodule update --init --recursive
+**Linux/macOS:**
+```bash
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+cd build && ctest --output-on-failure
 ```
 
-Or you can use git clone: `git clone https://github.com/tranglecong/trlc_threadsafe.git`
+**Windows:**
+```bash
+cmake -B build -S .
+cmake --build build --config Release --parallel
+cd build
+ctest -C Release --output-on-failure
+```
 
-1. Call `add_subdirectory(path_to/trlc_threadsafe)` or whatever your local path is to make it available in CMake file.
+### Using in Your Project
 
-2. Simply call `target_link_libraries(your_target PUBLIC trlc::threadsafe)` to link this library and setups the include search path and compilation options.
+**Header-only (recommended):**
+```cmake
+# In your CMakeLists.txt
+add_subdirectory(external/trlc-threadsafe)
+target_link_libraries(your_target PRIVATE trlc::threadsafe)
+```
 
-#### Install Library
+**Include in code:**
+```cpp
+#include <trlc/threadsafe/containers/bounded_queue.hpp>
+#include <trlc/threadsafe/patterns/event_bus.hpp>
+#include <trlc/threadsafe/exec/thread_pool.hpp>
 
-You can also install trlc_threadsafe library
+using namespace trlc::threadsafe;
+```
 
-1. Run CMake configure inside the library sources. If you want to build the UT and example set `-DTRLC_BUILD_TESTS=ON` , `-DTRLC_BUILD_EXAMPLES=ON`
-
-    ```bash
-    cmake -DCMAKE_BUILD_TYPE=Debug -DTRLC_BUILD_TESTS=OFF -DTRLC_BUILD_EXAMPLES=OFF -S . -B ./build
-    ```
-
-2. Build and install the library under `${CMAKE_INSTALL_PREFIX}`. You may be required to have sudo privileges to install in the `/usr/*`.
-
-    ```bash
-    cmake --build ./build -j8 -- install
-    ```
-
-    [Optional] if you want to run UT.
-
-    ```bash
-    ctest --test-dir ./build
-    ```
-
-3. To use an installed library.
-
-    ```cmake
-    find_package(trlc REQUIRED)
-    target_link_libraries(your_target PUBLIC trlc::threadsafe)
-    ```
-
-## Documentation
-
-Full documentation can be found at <https://tranglecong.github.io/trlc_threadsafe>.
 
 ## Contributing
 
-Welcome contributions from everyone! If you’d like to help improve this project.
-Thank you for considering contributing to this project!
+Contributions are welcome! Please follow these guidelines:
+
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Make your changes with tests
+4. Ensure all tests pass locally (`./scripts/test-all-compilers.sh`)
+5. Commit with descriptive messages (`git commit -m "Add amazing feature"`)
+6. Push to your branch (`git push origin feature/amazing-feature`)
+7. Open a Pull Request
+
+## License
+
+MIT License - see [LICENSE](LICENSE) file for details.
+
+## Contact
+
+- **Author**: tranglc
+- **Repository**: [https://github.com/tranglc/trlc-threadsafe](https://github.com/tranglc/trlc-threadsafe)
+- **Issues**: [GitHub Issues](https://github.com/tranglc/trlc-threadsafe/issues)
+
+

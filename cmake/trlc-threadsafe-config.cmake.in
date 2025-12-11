@@ -1,0 +1,41 @@
+# TRLC-ThreadSafe CMake Configuration
+#
+# This file provides the trlc::threadsafe target for users of the library.
+#
+# Usage:
+#   find_package(trlc-threadsafe REQUIRED)
+#   target_link_libraries(my_target PRIVATE trlc::threadsafe)
+#
+# Variables set:
+#   trlc-threadsafe_FOUND        - True if library found
+#   trlc-threadsafe_VERSION      - Version of the library
+#   trlc-threadsafe_INCLUDE_DIRS - Include directories
+
+@PACKAGE_INIT@
+
+# Version information
+set(trlc-threadsafe_VERSION "@PROJECT_VERSION@")
+set(trlc-threadsafe_VERSION_MAJOR "@PROJECT_VERSION_MAJOR@")
+set(trlc-threadsafe_VERSION_MINOR "@PROJECT_VERSION_MINOR@")
+set(trlc-threadsafe_VERSION_PATCH "@PROJECT_VERSION_PATCH@")
+
+include(CMakeFindDependencyMacro)
+
+# Find required dependencies
+find_dependency(Threads REQUIRED)
+
+# Include targets
+if(NOT TARGET trlc::threadsafe)
+    include("${CMAKE_CURRENT_LIST_DIR}/trlc-threadsafe-targets.cmake")
+endif()
+
+# Set include directories for compatibility
+get_target_property(trlc-threadsafe_INCLUDE_DIRS trlc::threadsafe INTERFACE_INCLUDE_DIRECTORIES)
+
+# Check that all required components are present
+check_required_components(trlc-threadsafe)
+
+# Print found message
+if(NOT trlc-threadsafe_FIND_QUIETLY)
+    message(STATUS "Found trlc-threadsafe: ${trlc-threadsafe_VERSION}")
+endif()

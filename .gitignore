@@ -1,36 +1,143 @@
-# Prerequisites
-*.d
+# TRLC-THREADSAFE GIT IGNORE PATTERNS
+# Purpose: Exclude build artifacts, IDE files, and temporary files
+# Coverage: CMake builds, IDE projects, sanitizer outputs, profiling data
 
-# Compiled Object files
-*.slo
-*.lo
+# === BUILD DIRECTORIES ===
+build*/
+out/
+cmake-build-*/
+Debug/
+Release/
+MinSizeRel/
+RelWithDebInfo/
+
+# === COMPILER OUTPUTS ===
 *.o
 *.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Compiled Dynamic libraries
 *.so
+*.so.*
 *.dylib
 *.dll
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
 *.lib
+*.a
+*.pdb
+*.ilk
+*.exp
 
-# Executables
-*.exe
-*.out
-*.app
+# === CMAKE GENERATED FILES ===
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CPackConfig.cmake
+CPackSourceConfig.cmake
+compile_commands.json
+Makefile
+*.vcxproj*
+*.sln
 
-build/*
-.vscode
-*.idx
+# === IDE FILES ===
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Visual Studio Code
+.vscode/settings.json
+.vscode/tasks.json
+.vscode/launch.json
+.vscode/c_cpp_properties.json
+
+# CLion
+.idea/
+cmake-build-*/
+
+# Qt Creator
+CMakeLists.txt.user*
+
+# === TEST AND COVERAGE OUTPUT ===
+# Google Test XML output
+*_test.xml
+test_results/
+
+# Coverage files
+*.gcov
+*.gcda
+*.gcno
+coverage.info
+coverage_html/
+lcov.info
+
+# === SANITIZER OUTPUT ===
+*.san
+sanitizer_output/
+tsan.log
+asan.log
+ubsan.log
+
+# === PROFILING AND PERFORMANCE ===
+# Perf files
+perf.data*
+*.prof
+
+# Valgrind files
+callgrind.out.*
+massif.out.*
+helgrind.out.*
+drd.out.*
+
+# Google Benchmark output
+benchmark_results/
+*.json
+
+# === DOCUMENTATION GENERATED ===
+docs/html/
+docs/latex/
+doxygen_warnings.log
+
+# === PACKAGE BUILD ===
+# Conan
+conaninfo.txt
+conanbuildinfo.*
+conan.lock
+conandata.yml
+
+# vcpkg
+vcpkg_installed/
+.vcpkg-root
+
+# === TEMPORARY FILES ===
+*.tmp
+*.temp
+*.log
+*.bak
+*.swp
+*.swo
+*~
+
+# === OS SPECIFIC ===
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+
+# Linux
+.fuse_hidden*
+.nfs*
+
+# === MISC ===
+tags
+TAGS
+.ccls-cache/
+.clangd/
+.cache/
+```
+.github/copilot-instructions.md
+docs/
